@@ -288,21 +288,15 @@ impl Subscriber for Registry {
     fn event(&self, _: &Event<'_>) {}
 
     fn enter(&self, id: &span::Id) {
-        if self
-            .current_spans
+        self.current_spans
             .get_or_default()
             .borrow_mut()
-            .push(id.clone())
-        {
-            self.clone_span(id);
-        }
+            .push(id.clone());
     }
 
     fn exit(&self, id: &span::Id) {
         if let Some(spans) = self.current_spans.get() {
-            if spans.borrow_mut().pop(id) {
-                dispatcher::get_default(|dispatch| dispatch.try_close(id.clone()));
-            }
+            spans.borrow_mut().pop(id);
         }
     }
 
@@ -322,7 +316,12 @@ impl Subscriber for Registry {
         let refs = span.ref_count.fetch_add(1, Ordering::Relaxed);
         assert_ne!(
             refs, 0,
-            "tried to clone a span ({:?}) that already closed",
+            "tried to clone a span ({:?}) that already closed.\n\
+             This error message may indicate that a Span was held open across an \
+             await point.\nSee the documentation \
+             (https://docs.rs/tracing/latest/tracing/span/struct.EnteredSpan.html#in-asynchronous-code) \
+             for more details.\n\
+            ",
             id
         );
         id.clone()
