@@ -1,5 +1,5 @@
 use std::collections::HashSet;
-use syn::{punctuated::Punctuated, Expr, Ident, LitInt, LitStr, Path, Token};
+use syn::{punctuated::Punctuated, Expr, ExprClosure, Ident, LitInt, LitStr, Path, Token};
 
 use proc_macro2::TokenStream;
 use quote::{quote, quote_spanned, ToTokens};
@@ -13,6 +13,10 @@ use syn::token::Brace;
 pub(crate) struct EventArgs {
     level: Option<Level>,
     pub(crate) mode: FormatMode,
+    /// Optional closure to transform the recorded value before it is emitted.
+    /// The closure takes one argument (the error or return value) by reference
+    /// and returns the value that should be recorded in its place.
+    pub(crate) transform: Option<ExprClosure>,
 }
 
 #[derive(Clone, Default, Debug)]
@@ -187,6 +191,18 @@ impl Parse for EventArgs {
                         return Err(content.error("expected only a single `level` argument"));
                     }
                     result.level = Some(content.parse()?);
+                } else if lookahead.peek(Token![|]) || lookahead.peek(Token![||]) {
+                    if result.transform.is_some() {
+                        return Err(content.error("expected only a single closure argument"));
+                    }
+                    let closure: ExprClosure = content.parse()?;
+                    if closure.inputs.len() != 1 {
+                        return Err(syn::Error::new_spanned(
+                            closure.or1_token,
+                            "expected closure with exactly one argument",
+                        ));
+                    }
+                    result.transform = Some(closure);
                 } else if result.mode != FormatMode::default() {
                     return Err(content.error("expected only a single format argument"));
                 } else if let Some(ident) = content.parse::<Option<Ident>>()? {
@@ -201,11 +217,13 @@ impl Parse for EventArgs {
                 }
                 Ok(())
             };
-        parse_one_arg()?;
-        if !content.is_empty() {
+        while !content.is_empty() {
+            parse_one_arg()?;
+            if content.is_empty() {
+                break;
+            }
             if content.lookahead1().peek(Token![,]) {
                 let _ = content.parse::<Token![,]>()?;
-                parse_one_arg()?;
             } else {
                 return Err(content.error("expected `,` or `)`"));
             }
